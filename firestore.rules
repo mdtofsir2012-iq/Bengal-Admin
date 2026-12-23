@@ -1,0 +1,36 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny all access for maximum security
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Users collection (/users/{username})
+    match /users/{username} {
+      // ১. লগইন করা ইউজাররা পড়তে এবং কুয়েরি (list) করতে পারবে
+      allow read: if request.auth != null;
+
+      // ২. নতুন ইউজার ডকুমেন্ট তৈরির সময় তার ভেতরে থাকা uid এবং request.auth.uid মিলতে হবে
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+
+      // ৩. ইউজার শুধুমাত্র নিজের ডকুমেন্ট আপডেট বা এডিট করতে পারবে
+      allow update: if request.auth != null && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
+
+      // ৪. ইউজার নিজের ডকুমেন্ট ডিলিট করতে পারবে
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+
+      // ৫. Projects subcollection (/users/{username}/projects/{projectName})
+      match /projects/{projectName} {
+        allow read, write: if request.auth != null;
+
+        // Controllers subcollection under project (/users/{username}/projects/{projectName}/controller/{controllerId})
+        match /controller/{controllerId} {
+          allow read, write: if request.auth != null;
+        }
+      }
+    }
+  }
+}
