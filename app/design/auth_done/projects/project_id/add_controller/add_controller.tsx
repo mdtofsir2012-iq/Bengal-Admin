@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Plus, Check, Users, Package, ShoppingCart, AlertCircle, X, Loader2, MoreHorizontal, Trash2, Image as ImageIcon, Info, SlidersHorizontal } from "lucide-react";
+import { Plus, Check, Users, Package, ShoppingCart, AlertCircle, X, Loader2, MoreHorizontal, Trash2, Image as ImageIcon, Info, SlidersHorizontal, GalleryHorizontal } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 // @ts-ignore
 import { doc, getDoc, collection, setDoc, serverTimestamp, query, where, getDocs, onSnapshot } from "firebase/firestore";
@@ -554,7 +554,7 @@ export default function AddControllerScreen() {
           <div className="bg-zinc-950/80 border border-zinc-800/80 rounded-md p-4 flex items-center justify-between gap-4 hover:border-zinc-700 transition-colors">
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="shrink-0 flex items-center justify-center">
-                <ImageIcon className="w-6 h-6 text-zinc-300" />
+                <GalleryHorizontal className="w-6 h-6 text-zinc-300" />
               </div>
               <div className="space-y-0.5 min-w-0">
                 <h4 className="text-sm font-bold text-white truncate">
@@ -578,7 +578,7 @@ export default function AddControllerScreen() {
               <button
                 type="button"
                 disabled={savingPath !== null}
-                onClick={() => handleAddPreset("Banners", "banners", getSvgIconUrl("lucide", "image", "white"))}
+                onClick={() => handleAddPreset("Banners", "banners", getSvgIconUrl("lucide", "gallery-horizontal", "white"))}
                 className="px-3.5 py-2 rounded-md text-xs font-semibold transition-colors shrink-0 flex items-center gap-1.5 shadow-sm bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-white cursor-pointer border border-zinc-700/60"
               >
                 {savingPath === "banners" ? (

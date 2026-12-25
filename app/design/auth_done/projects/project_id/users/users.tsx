@@ -306,51 +306,6 @@ export default function UsersScreen({ controllerId, controllerName, collectionPa
     let liveLoaded = false;
     let adminLoaded = false;
 
-    const handleNewUserNotification = (newUser: UserDataRow) => {
-      console.log("[PushNotif] New user event detected:", newUser);
-      const usersNotif = (projectData as any)?.notificationSettings?.users;
-      const isEnabled = usersNotif
-        ? usersNotif.addNewUserPushNotif !== false
-        : (projectData as any)?.addNewUserPushNotif !== false;
-
-      console.log("[PushNotif] isEnabled:", isEnabled, "Permission:", typeof window !== "undefined" ? Notification.permission : "N/A");
-
-      if (typeof window === "undefined" || !("Notification" in window)) return;
-      if (Notification.permission !== "granted") return;
-
-      const displayName =
-        newUser.name ||
-        newUser.username ||
-        newUser.fullName ||
-        newUser.displayName ||
-        newUser.email ||
-        newUser.phone ||
-        newUser.id ||
-        "New User";
-
-      try {
-        playNotificationSound();
-
-        const notifTitle = `Bengal Admin • New User Registered`;
-        const notifBody = `User: ${displayName}\nController: ${dynamicTitle}\nProject: ${rawProjectId}`;
-
-        const notif = new Notification(notifTitle, {
-          body: notifBody,
-          icon: "/favicon.webp",
-          badge: "/favicon.webp",
-          tag: `new-user-${newUser.id}-${Date.now()}`,
-          requireInteraction: false,
-        });
-
-        notif.onclick = () => {
-          window.focus();
-          notif.close();
-        };
-      } catch (err) {
-        console.error("Error triggering push notification:", err);
-      }
-    };
-
     const updateCombinedData = () => {
       const map = new Map<string, UserDataRow>();
       liveUsers.forEach((u) => map.set(u.id, { ...u }));
@@ -386,11 +341,7 @@ export default function UsersScreen({ controllerId, controllerName, collectionPa
           liveLoaded = true;
           updateCombinedData();
         },
-        {
-          onUserAdded: (newUser) => {
-            handleNewUserNotification(newUser);
-          },
-        },
+        {},
         userDb
       );
     } else {
@@ -413,8 +364,7 @@ export default function UsersScreen({ controllerId, controllerName, collectionPa
         } else {
           snapshot.docChanges().forEach((change: any) => {
             if (change.type === "added") {
-              const newUser = { id: change.doc.id, ...change.doc.data() };
-              handleNewUserNotification(newUser);
+              // Handled globally by layout layout.tsx
             }
           });
         }

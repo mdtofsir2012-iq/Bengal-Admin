@@ -26,10 +26,10 @@ body {
   padding: 0;
 }
 
-/* Custom Ultra-Thin Sleek Scrollbar matching Bengal Admin theme */
+/* Custom Ultra-Thin Sleek Scrollbar matching Bengal Admin brand accent */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 2px;
+  height: 2px;
 }
 
 ::-webkit-scrollbar-track {

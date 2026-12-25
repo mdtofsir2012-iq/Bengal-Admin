@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { RefreshCw, Folder, Trash2, Users, Package, ShoppingCart, Pencil, X, Globe, Check, AlertCircle, Loader2, Image as ImageIcon } from "lucide-react";
+import { RefreshCw, Folder, Trash2, Users, Package, ShoppingCart, Pencil, X, Globe, Check, AlertCircle, Loader2, Image as ImageIcon, GalleryHorizontal } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 // @ts-ignore
 import { doc, getDoc, collection, getDocs, deleteDoc, setDoc, onSnapshot, query, where } from "firebase/firestore";
@@ -392,7 +392,7 @@ export default function ControllersListScreen() {
                     ) : item.path.toLowerCase().includes("order") || item.name.toLowerCase().includes("order") ? (
                       <ShoppingCart className="w-5 h-5 text-white" />
                     ) : item.path.toLowerCase().includes("banner") || item.name.toLowerCase().includes("banner") || item.path.toLowerCase().includes("slider") || item.name.toLowerCase().includes("slider") ? (
-                      <ImageIcon className="w-5 h-5 text-white" />
+                      <GalleryHorizontal className="w-5 h-5 text-white" />
                     ) : (
                       <Folder className="w-5 h-5 text-zinc-400" />
                     )}

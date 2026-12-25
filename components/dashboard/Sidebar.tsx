@@ -329,7 +329,10 @@ function MainSidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
           )}
         </div>
 
-        <nav className="flex flex-col space-y-1 overflow-y-auto flex-1 pr-1 min-h-0">
+        <nav
+          className="flex flex-col space-y-1 overflow-y-auto flex-1 pr-1 min-h-0 [&::-webkit-scrollbar]:w-[2px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-[#1D4ED8] [&::-webkit-scrollbar-thumb]:rounded-full"
+          style={{ scrollbarWidth: "thin", scrollbarColor: "#1D4ED8 transparent" }}
+        >
           {loading ? (
             <div className="space-y-2 py-2 px-1 animate-pulse">
               <div className="w-full h-8 bg-zinc-800/60 rounded-md"></div>

@@ -9,6 +9,10 @@ import { doc, getDoc, collection, query, where, getDocs } from "firebase/firesto
 import { useLoading } from "@/components/dashboard/LoadingContext";
 
 import UsersNotification from "./users_notification";
+import ProductsNotification from "./products_notification";
+import BannersNotification from "./banners_notification";
+import ControllersNotification from "./controllers_notification";
+import OrdersNotification from "./orders_notification";
 
 export default function NotificationScreen() {
   const router = useRouter();
@@ -52,7 +56,7 @@ export default function NotificationScreen() {
   }
 
   return (
-    <div className="space-y-8 pb-12">
+    <div className="space-y-4 pb-12">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-zinc-800 pb-6">
         <div>
@@ -69,6 +73,18 @@ export default function NotificationScreen() {
 
       {/* Users Notification Settings Component */}
       <UsersNotification projectId={rawProjectId} />
+
+      {/* Products Notification Settings Component */}
+      <ProductsNotification projectId={rawProjectId} />
+
+      {/* Banners Notification Settings Component */}
+      <BannersNotification projectId={rawProjectId} />
+
+      {/* Controllers Notification Settings Component */}
+      <ControllersNotification projectId={rawProjectId} />
+
+      {/* Orders Notification Settings Component */}
+      <OrdersNotification projectId={rawProjectId} />
     </div>
   );
 }

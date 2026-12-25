@@ -2,12 +2,12 @@
 
 import React, { useEffect, useState, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Package, AlertCircle, MoreHorizontal, Edit3, Trash2, Download, PackageCheck, PackageX, Eye, TrendingUp, TrendingDown, Layers, AlertTriangle, X, Film, Play } from "lucide-react";
+import { Package, AlertCircle, MoreHorizontal, Edit3, Trash2, Download, PackageCheck, PackageX, Eye, TrendingUp, TrendingDown, Layers, AlertTriangle, X, Film, Play, Tag } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 // @ts-ignore
 import { doc, getDoc, collection, query, where, getDocs, onSnapshot } from "firebase/firestore";
 import { useLoading } from "@/components/dashboard/LoadingContext";
-import { subscribeToProductData, ProductDataRow, formatFirestoreError, getProductImageUrl, detectImageUrl, formatImageUrl, isVideoUrl, checkProductStockQtyCapability, checkProductLowStockThresholdCapability, WORLD_CURRENCIES, isDownloadLinkField, isScreenshotField, getProductScreenshotUrl, detectScreenshotUrl, isVideoField, detectVideoUrl, VideoProductView, getYouTubeThumbnail, isYouTubeUrl } from "@/lib/controllers/products";
+import { subscribeToProductData, ProductDataRow, formatFirestoreError, getProductImageUrl, detectImageUrl, formatImageUrl, isVideoUrl, checkProductStockQtyCapability, checkProductLowStockThresholdCapability, WORLD_CURRENCIES, isDownloadLinkField, isScreenshotField, getProductScreenshotUrl, detectScreenshotUrl, isVideoField, detectVideoUrl, VideoProductView, getYouTubeThumbnail, isYouTubeUrl, STANDARD_PRICE_FIELDS } from "@/lib/controllers/products";
 import ImageProfileIconView from "@/components/dashboard/media_kits/ImageView";
 import { getOrInitUserFirebaseApp } from "@/lib/userDatabaseSdk";
 import StockQuantityModal from "./inventory/StockQuantityModal";
@@ -113,12 +113,14 @@ export default function ProductsScreen({ controllerId, controllerName, collectio
   const previousStockMapRef = useRef<Map<string, number>>(new Map());
   const lastAlertTimestampMapRef = useRef<Map<string, number>>(new Map());
   const deletedProductIdsRef = useRef<Set<string>>(new Set());
+  const prevProductsRef = useRef<Map<string, ProductDataRow>>(new Map());
   const isInitialStockLoadRef = useRef(true);
   const [realtimeToastNotification, setRealtimeToastNotification] = useState<{
     id: string;
     productName: string;
-    currentQty: number;
-    thresholdVal: number;
+    actionText: string;
+    detailsText?: string;
+    isDeletion?: boolean;
   } | null>(null);
 
   const [activeDropdownProduct, setActiveDropdownProduct] = useState<ProductDataRow | null>(null);
@@ -230,15 +232,162 @@ export default function ProductsScreen({ controllerId, controllerName, collectio
     setSelectedVideoProduct(null);
   };
 
-  const handleProductUpdated = (updatedProduct: UserDataRow) => {
-    setProductsList((prev) =>
-      prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
+  const extractProductPrice = (p: UserDataRow | null | undefined): string | number | undefined => {
+    if (!p) return undefined;
+    for (const field of STANDARD_PRICE_FIELDS) {
+      if (p[field] !== undefined && p[field] !== null && p[field] !== "") {
+        return p[field];
+      }
+    }
+    const keys = Object.keys(p).filter((k) => k !== "id");
+    const priceKey = keys.find(
+      (k) => /price|cost|amount|rate/i.test(k) && !k.endsWith("Status") && !k.endsWith("De") && !k.endsWith("In")
     );
+    if (priceKey && p[priceKey] !== undefined && p[priceKey] !== null) {
+      return p[priceKey];
+    }
+    return undefined;
+  };
+
+  const getEffectivePrice = (p: Record<string, any> | null | undefined): string => {
+    if (!p) return "N/A";
+    const base = extractProductPrice(p);
+    const keys = Object.keys(p).filter((k) => k !== "id");
+    const priceKey = keys.find((k) => /price|cost|amount|rate/i.test(k) && !k.endsWith("Status") && !k.endsWith("De") && !k.endsWith("In")) || "price";
+    const statusKey = `${priceKey}Status`;
+    const deKey = `${priceKey}De`;
+    const inKey = `${priceKey}In`;
+
+    if (p[statusKey] === "decrease" && p[deKey]) {
+      return String(p[deKey]);
+    }
+    if (p[statusKey] === "increase" && p[inKey]) {
+      return String(p[inKey]);
+    }
+    return base !== undefined && base !== null && base !== "" ? String(base) : "N/A";
+  };
+
+  const getChangedLabels = (oldObj: any, newObj: any): string[] => {
+    if (!oldObj || !newObj) return [];
+    const changed: string[] = [];
+    const ignoreKeys = new Set(["id", "updatedAt", "updated_at", "lastModified", "timestamp"]);
+    const allKeys = Array.from(new Set([...Object.keys(oldObj), ...Object.keys(newObj)]));
+    for (const key of allKeys) {
+      if (ignoreKeys.has(key)) continue;
+      if (String(oldObj[key] ?? "") !== String(newObj[key] ?? "")) {
+        let label = key
+          .replace(/_/g, " ")
+          .replace(/([A-Z])/g, " $1")
+          .toLowerCase()
+          .replace(/\b\w/g, (c) => c.toUpperCase())
+          .trim();
+        changed.push(label);
+      }
+    }
+    return changed;
+  };
+
+  const triggerProductEventNotification = (eventType: "added" | "modified" | "deleted", prod: ProductDataRow, changedFields: string[] = []) => {
+    const productsNotif = (projectData as any)?.notificationSettings?.products;
+    const isInAppEnabled = productsNotif ? (productsNotif.inAppNotif ?? true) !== false : true;
+    const isPushEnabled = productsNotif ? (productsNotif.pushNotif ?? false) === true : false;
+
+    const prodName = prod.name || prod.title || prod.productName || prod.label || prod.id || "Product";
+    let actionTitle = "Product Updated";
+    let details = "Details updated";
+
+    if (eventType === "added") {
+      actionTitle = "New Product Added";
+      details = "Product was added to catalog";
+    } else if (eventType === "deleted") {
+      actionTitle = "Product Deleted";
+      details = "Deleted from catalog";
+    } else {
+      actionTitle = "Product Updated";
+      details = changedFields.length > 0 ? `Updated: ${changedFields.join(", ")}` : "Details updated";
+    }
+
+    if (isInAppEnabled) {
+      setRealtimeToastNotification({
+        id: prod.id + "_" + Date.now(),
+        productName: String(prodName),
+        actionText: actionTitle,
+        detailsText: details,
+        isDeletion: eventType === "deleted",
+      });
+      setTimeout(() => {
+        setRealtimeToastNotification(null);
+      }, 5000);
+    }
+
+    if (isPushEnabled && typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+      try {
+        const notifTitle = `Bengal Admin • ${actionTitle}`;
+        const notifBody = `Product: ${prodName}\n${details}\nProject: ${actualProjectId || rawProjectId}`;
+        new Notification(notifTitle, {
+          body: notifBody,
+          icon: "/favicon.webp",
+          badge: "/favicon.webp",
+        });
+      } catch (e) {
+        console.error("Error triggering push notification for product event:", e);
+      }
+    }
+  };
+
+  const handleProductUpdated = (updatedProduct: UserDataRow) => {
+    const oldProd = productsList.find((p) => p.id === updatedProduct.id);
+    const mergedProduct = { ...(oldProd || {}), ...updatedProduct };
+
+    setProductsList((prev) =>
+      prev.map((p) => (p.id === updatedProduct.id ? mergedProduct : p))
+    );
+
+    if (!oldProd) return;
+
+    const changedFields = getChangedLabels(oldProd, mergedProduct);
+    if (changedFields.length > 0) {
+      triggerProductEventNotification("modified", mergedProduct, changedFields);
+    }
   };
 
   const handleProductDeleted = (productId: string) => {
+    const deletedProdObj = productsList.find((p) => p.id === productId) || selectedDeleteProduct;
     deletedProductIdsRef.current.add(productId);
     setProductsList((prev) => prev.filter((p) => p.id !== productId));
+
+    const productsNotif = (projectData as any)?.notificationSettings?.products;
+    const isInAppEnabled = productsNotif ? (productsNotif.inAppNotif ?? productsNotif.deleteProductInAppNotif ?? true) !== false : true;
+    const isPushEnabled = productsNotif ? (productsNotif.pushNotif ?? productsNotif.deleteProductPushNotif ?? false) === true : false;
+
+    const prodName = deletedProdObj?.name || deletedProdObj?.title || deletedProdObj?.productName || deletedProdObj?.label || productId || "Product";
+
+    if (isInAppEnabled) {
+      setRealtimeToastNotification({
+        id: productId + "_" + Date.now(),
+        productName: String(prodName),
+        actionText: "Product Deleted",
+        detailsText: "Deleted from catalog",
+        isDeletion: true,
+      });
+      setTimeout(() => {
+        setRealtimeToastNotification(null);
+      }, 5000);
+    }
+
+    if (isPushEnabled && typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+      try {
+        const notifTitle = `Bengal Admin • Product Deleted`;
+        const notifBody = `Product: ${prodName}\nDeleted from catalog\nProject: ${actualProjectId || rawProjectId}`;
+        new Notification(notifTitle, {
+          body: notifBody,
+          icon: "/favicon.webp",
+          badge: "/favicon.webp",
+        });
+      } catch (e) {
+        console.error("Error triggering push notification for product deletion:", e);
+      }
+    }
   };
 
   useEffect(() => {
@@ -468,6 +617,29 @@ export default function ProductsScreen({ controllerId, controllerName, collectio
         }
       });
       const combined = Array.from(map.values());
+
+      if (!isInitialStockLoadRef.current && prevProductsRef.current.size > 0) {
+        combined.forEach((newItem) => {
+          if (!prevProductsRef.current.has(newItem.id)) {
+            triggerProductEventNotification("added", newItem);
+          } else {
+            const oldItem = prevProductsRef.current.get(newItem.id);
+            const changed = getChangedLabels(oldItem, newItem);
+            if (changed.length > 0) {
+              triggerProductEventNotification("modified", newItem, changed);
+            }
+          }
+        });
+
+        prevProductsRef.current.forEach((oldItem, oldId) => {
+          if (!map.has(oldId) && !deletedProductIdsRef.current.has(oldId)) {
+            triggerProductEventNotification("deleted", oldItem);
+          }
+        });
+      }
+
+      prevProductsRef.current = new Map(combined.map((p) => [p.id, { ...p }]));
+      isInitialStockLoadRef.current = false;
       setProductsList(combined);
 
       if ((liveLoaded && adminLoaded) || combined.length > 0) {
@@ -574,16 +746,36 @@ export default function ProductsScreen({ controllerId, controllerName, collectio
               }
 
               const prodName = prod.name || prod.title || prod.productName || prod.label || "Product";
-              setRealtimeToastNotification({
-                id: prod.id + "_" + now,
-                productName: String(prodName),
-                currentQty: qtyVal,
-                thresholdVal: threshVal,
-              });
+              const productsNotif = (projectData as any)?.notificationSettings?.products;
+              const isPushEnabled = productsNotif ? productsNotif.stockStatusPushNotif === true : false;
+              const isInAppEnabled = productsNotif ? productsNotif.stockStatusInAppNotif !== false : true;
 
-              setTimeout(() => {
-                setRealtimeToastNotification(null);
-              }, 3000);
+              if (isInAppEnabled) {
+                setRealtimeToastNotification({
+                  id: prod.id + "_" + now,
+                  productName: String(prodName),
+                  currentQty: qtyVal,
+                  thresholdVal: threshVal,
+                });
+
+                setTimeout(() => {
+                  setRealtimeToastNotification(null);
+                }, 3000);
+              }
+
+              if (isPushEnabled && typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+                try {
+                  const notifTitle = `Bengal Admin • Low Stock Alert`;
+                  const notifBody = `Product: ${prodName}\nCurrent Stock: ${qtyVal}\nThreshold: ${threshVal}`;
+                  new Notification(notifTitle, {
+                    body: notifBody,
+                    icon: "/favicon.webp",
+                    badge: "/favicon.webp",
+                  });
+                } catch (e) {
+                  console.error("Error showing push notification:", e);
+                }
+              }
             }
           }
         }
@@ -594,7 +786,7 @@ export default function ProductsScreen({ controllerId, controllerName, collectio
     const alertIntervalTimer = setInterval(checkStockAlerts, 5000); // Check every 5 seconds for fast accuracy
 
     return () => clearInterval(alertIntervalTimer);
-  }, [productsList, userDb, userPath, currentUsername, rawProjectId, actualProjectId]);
+  }, [productsList, userDb, userPath, currentUsername, rawProjectId, actualProjectId, projectData]);
 
   const formatDate = (val: any) => {
     if (!val) return "N/A";
@@ -1239,18 +1431,25 @@ export default function ProductsScreen({ controllerId, controllerName, collectio
         onViewPhoto={handleViewPhoto}
       />
 
-      {/* Real-time Low Stock Alert Toast Notification */}
+      {/* Real-time Product Event Alert Toast Notification */}
       {realtimeToastNotification && (
-        <div className="fixed bottom-5 right-5 z-[99999] max-w-sm w-full bg-zinc-900 border border-amber-500/60 text-white rounded-xl p-4 shadow-2xl shadow-black/95 flex items-start gap-3 transition-all duration-300 ease-out transform animate-in fade-in slide-in-from-bottom-5">
-          <div className="p-2 rounded-lg bg-amber-500/20 text-amber-400 shrink-0 mt-0.5">
-            <AlertTriangle className="w-5 h-5" />
+        <div className={`fixed bottom-5 right-5 z-[99999] max-w-sm w-full bg-zinc-900 border ${
+          realtimeToastNotification.isDeletion ? "border-red-500/60" : "border-blue-500/60"
+        } text-white rounded-xl p-4 shadow-2xl shadow-black/95 flex items-start gap-3 transition-all duration-300 ease-out transform animate-in fade-in slide-in-from-bottom-5`}>
+          <div className={`p-2 rounded-lg ${
+            realtimeToastNotification.isDeletion ? "bg-red-500/20 text-red-400" : "bg-blue-500/20 text-blue-400"
+          } shrink-0 mt-0.5`}>
+            {realtimeToastNotification.isDeletion ? <Trash2 className="w-5 h-5" /> : <Package className="w-5 h-5" />}
           </div>
           <div className="flex-1 min-w-0 space-y-1">
-            <h5 className="text-xs font-bold text-amber-300 tracking-wide uppercase">
-              Low Stock Alert
+            <h5 className={`text-xs font-bold ${
+              realtimeToastNotification.isDeletion ? "text-red-300" : "text-blue-300"
+            } tracking-wide uppercase`}>
+              {realtimeToastNotification.actionText}
             </h5>
             <p className="text-xs text-zinc-200 leading-snug font-sans">
-              Stock for <strong className="text-white">{realtimeToastNotification.productName}</strong> is now <span className="font-bold text-amber-300">{realtimeToastNotification.currentQty}</span> (Threshold: {realtimeToastNotification.thresholdVal}).
+              Product <strong className="text-white">{realtimeToastNotification.productName}</strong>
+              {realtimeToastNotification.detailsText ? ` (${realtimeToastNotification.detailsText})` : ""}
             </p>
           </div>
           <button

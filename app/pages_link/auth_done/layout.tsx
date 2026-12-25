@@ -103,28 +103,89 @@ function GlobalAppNotifier() {
             }
           } catch {}
 
-          const handleNewUser = (newUser: UserDataRow, controllerName: string, controllerRouteId: string, projectName: string, projectIdStr: string) => {
-            const usersNotif = projData?.notificationSettings?.users;
-            const inAppEnabled = usersNotif ? usersNotif.addNewUserInAppNotif !== false : true;
-            const pushEnabled = usersNotif ? usersNotif.addNewUserPushNotif === true : false;
+          const getChangedFieldLabels = (oldObj: any, newObj: any): string[] => {
+            if (!oldObj || !newObj) return [];
+            const changed: string[] = [];
+            const ignoreKeys = new Set(["id", "updatedAt", "updated_at", "lastModified", "timestamp"]);
 
-            const displayName =
-              newUser.name ||
-              newUser.username ||
-              newUser.fullName ||
-              newUser.displayName ||
-              newUser.email ||
-              newUser.phone ||
-              newUser.id ||
-              "New User";
+            const allKeys = Array.from(new Set([...Object.keys(oldObj), ...Object.keys(newObj)]));
+            for (const key of allKeys) {
+              if (ignoreKeys.has(key)) continue;
+              if (String(oldObj[key] ?? "") !== String(newObj[key] ?? "")) {
+                let label = key
+                  .replace(/_/g, " ")
+                  .replace(/([A-Z])/g, " $1")
+                  .toLowerCase()
+                  .replace(/\b\w/g, (c) => c.toUpperCase())
+                  .trim();
+                changed.push(label);
+              }
+            }
+            return changed;
+          };
 
-            const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "users"}`;
+          const notifyProductEvent = (
+            eventType: "added" | "deleted" | "modified",
+            prodData: any,
+            docId: string,
+            controllerName: string,
+            controllerRouteId: string,
+            projectName: string,
+            projectIdStr: string,
+            changedFields: string[] = []
+          ) => {
+            const dedupKey = `${projectIdStr}-${docId}-${eventType}`;
+            if (typeof window !== "undefined") {
+              if (!(window as any).__bengalRecentEvents) {
+                (window as any).__bengalRecentEvents = new Set();
+              }
+              if ((window as any).__bengalRecentEvents.has(dedupKey)) {
+                return;
+              }
+              (window as any).__bengalRecentEvents.add(dedupKey);
+              setTimeout(() => {
+                (window as any).__bengalRecentEvents?.delete(dedupKey);
+              }, 3000);
+            }
+
+            const pNotif = projData?.notificationSettings?.products;
+            const inAppEnabled = pNotif
+              ? (pNotif.inAppNotif ?? pNotif.stockStatusInAppNotif ?? pNotif.deleteProductInAppNotif ?? pNotif.priceChangeInAppNotif ?? true) !== false
+              : true;
+            const pushEnabled = pNotif
+              ? (pNotif.pushNotif ?? pNotif.stockStatusPushNotif ?? pNotif.deleteProductPushNotif ?? pNotif.priceChangePushNotif ?? false) === true
+              : false;
+
+            const prodName =
+              prodData.name ||
+              prodData.title ||
+              prodData.productName ||
+              prodData.label ||
+              docId ||
+              "Product";
+
+            const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "products"}`;
             const projTitle = projectName || projectIdStr;
 
-            const newNotifItem: AppNotificationItem = {
-              id: `${newUser.id}-${Date.now()}`,
-              title: `New User in ${projTitle}`,
-              message: `User "${displayName}" added to "${controllerName || "Users"}"`,
+            let actionTitle = "Product Updated";
+            let actionDetail = "";
+
+            if (eventType === "added") {
+              actionTitle = "New Product Added";
+              actionDetail = `Product "${prodName}" was added`;
+            } else if (eventType === "deleted") {
+              actionTitle = "Product Deleted";
+              actionDetail = `Product "${prodName}" was deleted`;
+            } else {
+              actionTitle = "Product Updated";
+              const fieldsStr = changedFields.length > 0 ? ` (Updated: ${changedFields.join(", ")})` : "";
+              actionDetail = `Product "${prodName}" updated${fieldsStr}`;
+            }
+
+            const notifItem: AppNotificationItem = {
+              id: `${docId}-${Date.now()}`,
+              title: `${actionTitle} in ${projTitle}`,
+              message: `${actionDetail} in "${controllerName || "Products"}"`,
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
               route: targetRoute,
             };
@@ -134,8 +195,7 @@ function GlobalAppNotifier() {
             if (inAppEnabled) {
               playNotificationSound();
               playedSound = true;
-              setInAppToast(newNotifItem);
-
+              setInAppToast(notifItem);
               setTimeout(() => {
                 setInAppToast(null);
               }, 6000);
@@ -146,18 +206,16 @@ function GlobalAppNotifier() {
             if (Notification.permission !== "granted") return;
 
             try {
-              if (!playedSound) {
-                playNotificationSound();
-              }
+              if (!playedSound) playNotificationSound();
 
-              const notifTitle = `Bengal Admin • New User Registered (${projTitle})`;
-              const notifBody = `User: ${displayName}\nController: ${controllerName || "Users"}`;
+              const notifTitle = `Bengal Admin • ${actionTitle} (${projTitle})`;
+              const notifBody = `Product: ${prodName}\n${actionDetail}\nController: ${controllerName || "Products"}`;
 
               const notif = new Notification(notifTitle, {
                 body: notifBody,
                 icon: "/favicon.webp",
                 badge: "/favicon.webp",
-                tag: `global-app-user-${newUser.id}-${Date.now()}`,
+                tag: `global-app-prod-${eventType}-${docId}-${Date.now()}`,
                 requireInteraction: false,
               });
 
@@ -167,100 +225,74 @@ function GlobalAppNotifier() {
                 notif.close();
               };
             } catch (err) {
-              console.error("Error triggering push notification:", err);
+              console.error("Error triggering push notification for product event:", err);
             }
           };
 
-          const handleDeletedUser = (deletedUser: UserDataRow, controllerName: string, controllerRouteId: string, projectName: string, projectIdStr: string) => {
-            const usersNotif = projData?.notificationSettings?.users;
-            const inAppEnabled = usersNotif ? usersNotif.deleteUserInAppNotif !== false : true;
-            const pushEnabled = usersNotif ? usersNotif.deleteUserPushNotif === true : false;
-
-            const displayName =
-              deletedUser.name ||
-              deletedUser.username ||
-              deletedUser.fullName ||
-              deletedUser.displayName ||
-              deletedUser.email ||
-              deletedUser.phone ||
-              deletedUser.id ||
-              "User";
-
-            const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "users"}`;
-            const projTitle = projectName || projectIdStr;
-
-            const delNotifItem: AppNotificationItem = {
-              id: `${deletedUser.id}-${Date.now()}`,
-              title: `User Deleted in ${projTitle}`,
-              message: `User "${displayName}" removed from "${controllerName || "Users"}"`,
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-              route: targetRoute,
-            };
-
-            let playedSound = false;
-
-            if (inAppEnabled) {
-              playNotificationSound();
-              playedSound = true;
-              setInAppToast(delNotifItem);
-
+          const notifyUserEvent = (
+            eventType: "added" | "deleted" | "modified",
+            userData: any,
+            docId: string,
+            controllerName: string,
+            controllerRouteId: string,
+            projectName: string,
+            projectIdStr: string,
+            changedFields: string[] = []
+          ) => {
+            const dedupKey = `${projectIdStr}-${docId}-${eventType}`;
+            if (typeof window !== "undefined") {
+              if (!(window as any).__bengalRecentEvents) {
+                (window as any).__bengalRecentEvents = new Set();
+              }
+              if ((window as any).__bengalRecentEvents.has(dedupKey)) {
+                return;
+              }
+              (window as any).__bengalRecentEvents.add(dedupKey);
               setTimeout(() => {
-                setInAppToast(null);
-              }, 6000);
+                (window as any).__bengalRecentEvents?.delete(dedupKey);
+              }, 3000);
             }
 
-            if (!pushEnabled) return;
-            if (typeof window === "undefined" || !("Notification" in window)) return;
-            if (Notification.permission !== "granted") return;
-
-            try {
-              if (!playedSound) {
-                playNotificationSound();
-              }
-
-              const notifTitle = `Bengal Admin • User Deleted (${projTitle})`;
-              const notifBody = `User: ${displayName}\nController: ${controllerName || "Users"}`;
-
-              const notif = new Notification(notifTitle, {
-                body: notifBody,
-                icon: "/favicon.webp",
-                badge: "/favicon.webp",
-                tag: `global-app-del-user-${deletedUser.id}-${Date.now()}`,
-                requireInteraction: false,
-              });
-
-              notif.onclick = () => {
-                window.focus();
-                window.location.href = targetRoute;
-                notif.close();
-              };
-            } catch (err) {
-              console.error("Error triggering push notification for deletion:", err);
-            }
-          };
-
-          const handleProfileUpdatedUser = (updatedUser: UserDataRow, docId: string, controllerName: string, controllerRouteId: string, projectName: string, projectIdStr: string) => {
-            const usersNotif = projData?.notificationSettings?.users;
-            const inAppEnabled = usersNotif ? (usersNotif.profileUserInAppNotif ?? usersNotif.roleUserInAppNotif ?? true) !== false : true;
-            const pushEnabled = usersNotif ? (usersNotif.profileUserPushNotif ?? usersNotif.roleUserPushNotif ?? false) === true : false;
+            const uNotif = projData?.notificationSettings?.users;
+            const inAppEnabled = uNotif
+              ? (uNotif.inAppNotif ?? uNotif.addNewUserInAppNotif ?? uNotif.deleteUserInAppNotif ?? uNotif.profileUserInAppNotif ?? true) !== false
+              : true;
+            const pushEnabled = uNotif
+              ? (uNotif.pushNotif ?? uNotif.addNewUserPushNotif ?? uNotif.deleteUserPushNotif ?? uNotif.profileUserPushNotif ?? false) === true
+              : false;
 
             const displayName =
-              updatedUser.name ||
-              updatedUser.username ||
-              updatedUser.fullName ||
-              updatedUser.displayName ||
-              updatedUser.email ||
-              updatedUser.phone ||
+              userData.name ||
+              userData.username ||
+              userData.fullName ||
+              userData.displayName ||
+              userData.email ||
+              userData.phone ||
               docId ||
               "User";
 
             const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "users"}`;
             const projTitle = projectName || projectIdStr;
 
-            const profileNotifItem: AppNotificationItem = {
+            let actionTitle = "User Updated";
+            let actionDetail = "";
+
+            if (eventType === "added") {
+              actionTitle = "New User Added";
+              actionDetail = `User "${displayName}" was added`;
+            } else if (eventType === "deleted") {
+              actionTitle = "User Deleted";
+              actionDetail = `User "${displayName}" was deleted`;
+            } else {
+              actionTitle = "User Updated";
+              const fieldsStr = changedFields.length > 0 ? ` (Updated: ${changedFields.join(", ")})` : "";
+              actionDetail = `User "${displayName}" updated${fieldsStr}`;
+            }
+
+            const notifItem: AppNotificationItem = {
               id: `${docId}-${Date.now()}`,
-              title: `User Info Updated in ${projTitle}`,
-              message: `User "${displayName}" info was updated in "${controllerName || "Users"}"`,
+              title: `${actionTitle} in ${projTitle}`,
+              message: `${actionDetail} in "${controllerName || "Users"}"`,
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
               route: targetRoute,
             };
@@ -270,7 +302,7 @@ function GlobalAppNotifier() {
             if (inAppEnabled) {
               playNotificationSound();
               playedSound = true;
-              setInAppToast(profileNotifItem);
+              setInAppToast(notifItem);
               setTimeout(() => {
                 setInAppToast(null);
               }, 6000);
@@ -281,18 +313,16 @@ function GlobalAppNotifier() {
             if (Notification.permission !== "granted") return;
 
             try {
-              if (!playedSound) {
-                playNotificationSound();
-              }
+              if (!playedSound) playNotificationSound();
 
-              const notifTitle = `Bengal Admin • User Info Updated (${projTitle})`;
-              const notifBody = `User: ${displayName}\nController: ${controllerName || "Users"}`;
+              const notifTitle = `Bengal Admin • ${actionTitle} (${projTitle})`;
+              const notifBody = `User: ${displayName}\n${actionDetail}\nController: ${controllerName || "Users"}`;
 
               const notif = new Notification(notifTitle, {
                 body: notifBody,
                 icon: "/favicon.webp",
                 badge: "/favicon.webp",
-                tag: `global-app-profile-user-${docId}-${Date.now()}`,
+                tag: `global-app-user-${eventType}-${docId}-${Date.now()}`,
                 requireInteraction: false,
               });
 
@@ -302,32 +332,68 @@ function GlobalAppNotifier() {
                 notif.close();
               };
             } catch (err) {
-              console.error("Error triggering push notification for profile update:", err);
+              console.error("Error triggering push notification for user event:", err);
             }
           };
 
-          const handleSuspendedUser = (docData: any, docId: string, controllerName: string, controllerRouteId: string, projectName: string, projectIdStr: string) => {
-            const usersNotif = projData?.notificationSettings?.users;
-            const inAppEnabled = usersNotif ? usersNotif.suspendUserInAppNotif !== false : true;
-            const pushEnabled = usersNotif ? usersNotif.suspendUserPushNotif === true : false;
+          const notifyBannerEvent = (
+            eventType: "added" | "deleted" | "modified",
+            bannerData: any,
+            docId: string,
+            controllerName: string,
+            controllerRouteId: string,
+            projectName: string,
+            projectIdStr: string,
+            changedFields: string[] = []
+          ) => {
+            const dedupKey = `${projectIdStr}-${docId}-${eventType}`;
+            if (typeof window !== "undefined") {
+              if (!(window as any).__bengalRecentEvents) {
+                (window as any).__bengalRecentEvents = new Set();
+              }
+              if ((window as any).__bengalRecentEvents.has(dedupKey)) {
+                return;
+              }
+              (window as any).__bengalRecentEvents.add(dedupKey);
+              setTimeout(() => {
+                (window as any).__bengalRecentEvents?.delete(dedupKey);
+              }, 3000);
+            }
 
-            const displayName =
-              docData.name ||
-              docData.username ||
-              docData.fullName ||
-              docData.displayName ||
-              docData.email ||
-              docData.phone ||
+            const bNotif = projData?.notificationSettings?.banners;
+            const inAppEnabled = bNotif ? (bNotif.inAppNotif ?? true) !== false : true;
+            const pushEnabled = bNotif ? (bNotif.pushNotif ?? false) === true : false;
+
+            const bannerName =
+              bannerData.name ||
+              bannerData.title ||
+              bannerData.bannerName ||
+              bannerData.label ||
               docId ||
-              "User";
+              "Banner";
 
-            const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "users"}`;
+            const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "banners"}`;
             const projTitle = projectName || projectIdStr;
 
-            const suspendNotifItem: AppNotificationItem = {
+            let actionTitle = "Banner Updated";
+            let actionDetail = "";
+
+            if (eventType === "added") {
+              actionTitle = "New Banner Added";
+              actionDetail = `Banner "${bannerName}" was added`;
+            } else if (eventType === "deleted") {
+              actionTitle = "Banner Deleted";
+              actionDetail = `Banner "${bannerName}" was deleted`;
+            } else {
+              actionTitle = "Banner Updated";
+              const fieldsStr = changedFields.length > 0 ? ` (Updated: ${changedFields.join(", ")})` : "";
+              actionDetail = `Banner "${bannerName}" updated${fieldsStr}`;
+            }
+
+            const notifItem: AppNotificationItem = {
               id: `${docId}-${Date.now()}`,
-              title: `User Suspended in ${projTitle}`,
-              message: `User "${displayName}" was suspended in "${controllerName || "Users"}"`,
+              title: `${actionTitle} in ${projTitle}`,
+              message: `${actionDetail} in "${controllerName || "Banners"}"`,
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
               route: targetRoute,
             };
@@ -337,7 +403,7 @@ function GlobalAppNotifier() {
             if (inAppEnabled) {
               playNotificationSound();
               playedSound = true;
-              setInAppToast(suspendNotifItem);
+              setInAppToast(notifItem);
               setTimeout(() => {
                 setInAppToast(null);
               }, 6000);
@@ -348,18 +414,16 @@ function GlobalAppNotifier() {
             if (Notification.permission !== "granted") return;
 
             try {
-              if (!playedSound) {
-                playNotificationSound();
-              }
+              if (!playedSound) playNotificationSound();
 
-              const notifTitle = `Bengal Admin • User Suspended (${projTitle})`;
-              const notifBody = `User: ${displayName}\nController: ${controllerName || "Users"}`;
+              const notifTitle = `Bengal Admin • ${actionTitle} (${projTitle})`;
+              const notifBody = `Banner: ${bannerName}\n${actionDetail}\nController: ${controllerName || "Banners"}`;
 
               const notif = new Notification(notifTitle, {
                 body: notifBody,
                 icon: "/favicon.webp",
                 badge: "/favicon.webp",
-                tag: `global-app-suspend-user-${docId}-${Date.now()}`,
+                tag: `global-app-banner-${eventType}-${docId}-${Date.now()}`,
                 requireInteraction: false,
               });
 
@@ -369,32 +433,70 @@ function GlobalAppNotifier() {
                 notif.close();
               };
             } catch (err) {
-              console.error("Error triggering push notification for suspension:", err);
+              console.error("Error triggering push notification for banner event:", err);
             }
           };
 
-          const handleBannedUser = (docData: any, docId: string, controllerName: string, controllerRouteId: string, projectName: string, projectIdStr: string) => {
-            const usersNotif = projData?.notificationSettings?.users;
-            const inAppEnabled = usersNotif ? usersNotif.banUserInAppNotif !== false : true;
-            const pushEnabled = usersNotif ? usersNotif.banUserPushNotif === true : false;
+          const notifyOrderEvent = (
+            eventType: "added" | "deleted" | "modified",
+            orderData: any,
+            docId: string,
+            controllerName: string,
+            controllerRouteId: string,
+            projectName: string,
+            projectIdStr: string,
+            changedFields: string[] = []
+          ) => {
+            const dedupKey = `${projectIdStr}-${docId}-${eventType}`;
+            if (typeof window !== "undefined") {
+              if (!(window as any).__bengalRecentEvents) {
+                (window as any).__bengalRecentEvents = new Set();
+              }
+              if ((window as any).__bengalRecentEvents.has(dedupKey)) {
+                return;
+              }
+              (window as any).__bengalRecentEvents.add(dedupKey);
+              setTimeout(() => {
+                (window as any).__bengalRecentEvents?.delete(dedupKey);
+              }, 3000);
+            }
 
-            const displayName =
-              docData.name ||
-              docData.username ||
-              docData.fullName ||
-              docData.displayName ||
-              docData.email ||
-              docData.phone ||
+            const oNotif = projData?.notificationSettings?.orders;
+            const inAppEnabled = oNotif ? (oNotif.inAppNotif ?? true) !== false : true;
+            const pushEnabled = oNotif ? (oNotif.pushNotif ?? false) === true : false;
+
+            const orderName =
+              orderData.name ||
+              orderData.title ||
+              orderData.orderName ||
+              orderData.customerName ||
+              orderData.customer ||
+              orderData.label ||
               docId ||
-              "User";
+              "Order";
 
-            const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "users"}`;
+            const targetRoute = `/projects/${projectIdStr}/${controllerRouteId || "orders"}`;
             const projTitle = projectName || projectIdStr;
 
-            const banNotifItem: AppNotificationItem = {
+            let actionTitle = "Order Updated";
+            let actionDetail = "";
+
+            if (eventType === "added") {
+              actionTitle = "New Order Received";
+              actionDetail = `New order "${orderName}" was received`;
+            } else if (eventType === "deleted") {
+              actionTitle = "Order Deleted";
+              actionDetail = `Order "${orderName}" was deleted`;
+            } else {
+              actionTitle = "Order Updated";
+              const fieldsStr = changedFields.length > 0 ? ` (Updated: ${changedFields.join(", ")})` : "";
+              actionDetail = `Order "${orderName}" updated${fieldsStr}`;
+            }
+
+            const notifItem: AppNotificationItem = {
               id: `${docId}-${Date.now()}`,
-              title: `User Banned in ${projTitle}`,
-              message: `User "${displayName}" was permanently banned in "${controllerName || "Users"}"`,
+              title: `${actionTitle} in ${projTitle}`,
+              message: `${actionDetail} in "${controllerName || "Orders"}"`,
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
               route: targetRoute,
             };
@@ -404,7 +506,7 @@ function GlobalAppNotifier() {
             if (inAppEnabled) {
               playNotificationSound();
               playedSound = true;
-              setInAppToast(banNotifItem);
+              setInAppToast(notifItem);
               setTimeout(() => {
                 setInAppToast(null);
               }, 6000);
@@ -415,18 +517,16 @@ function GlobalAppNotifier() {
             if (Notification.permission !== "granted") return;
 
             try {
-              if (!playedSound) {
-                playNotificationSound();
-              }
+              if (!playedSound) playNotificationSound();
 
-              const notifTitle = `Bengal Admin • User Banned (${projTitle})`;
-              const notifBody = `User: ${displayName}\nController: ${controllerName || "Users"}`;
+              const notifTitle = `Bengal Admin • ${actionTitle} (${projTitle})`;
+              const notifBody = `Order: ${orderName}\n${actionDetail}\nController: ${controllerName || "Orders"}`;
 
               const notif = new Notification(notifTitle, {
                 body: notifBody,
                 icon: "/favicon.webp",
                 badge: "/favicon.webp",
-                tag: `global-app-ban-user-${docId}-${Date.now()}`,
+                tag: `global-app-order-${eventType}-${docId}-${Date.now()}`,
                 requireInteraction: false,
               });
 
@@ -436,18 +536,151 @@ function GlobalAppNotifier() {
                 notif.close();
               };
             } catch (err) {
-              console.error("Error triggering push notification for ban:", err);
+              console.error("Error triggering push notification for order event:", err);
+            }
+          };
+
+          const notifyControllerEvent = (
+            eventType: "added" | "deleted",
+            controllerData: any,
+            controllerId: string,
+            projectName: string,
+            projectIdStr: string
+          ) => {
+            const dedupKey = `${projectIdStr}-ctrl-${controllerId}-${eventType}`;
+            if (typeof window !== "undefined") {
+              if (!(window as any).__bengalRecentEvents) {
+                (window as any).__bengalRecentEvents = new Set();
+              }
+              if ((window as any).__bengalRecentEvents.has(dedupKey)) {
+                return;
+              }
+              (window as any).__bengalRecentEvents.add(dedupKey);
+              setTimeout(() => {
+                (window as any).__bengalRecentEvents?.delete(dedupKey);
+              }, 3000);
+            }
+
+            const cNotif = projData?.notificationSettings?.controllers;
+            const inAppEnabled = cNotif ? (cNotif.inAppNotif ?? true) !== false : true;
+            const pushEnabled = cNotif ? (cNotif.pushNotif ?? false) === true : false;
+
+            const cName = controllerData.name || controllerId || "Controller";
+            const targetRoute = `/projects/${projectIdStr}/add-controller/list`;
+            const projTitle = projectName || projectIdStr;
+
+            let actionTitle = eventType === "added" ? "New Controller Added" : "Controller Deleted";
+            let actionDetail = eventType === "added"
+              ? `Controller "${cName}" was added to project`
+              : `Controller "${cName}" was removed from project`;
+
+            const notifItem: AppNotificationItem = {
+              id: `ctrl-${controllerId}-${Date.now()}`,
+              title: `${actionTitle} in ${projTitle}`,
+              message: actionDetail,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+              route: targetRoute,
+            };
+
+            let playedSound = false;
+
+            if (inAppEnabled) {
+              playNotificationSound();
+              playedSound = true;
+              setInAppToast(notifItem);
+              setTimeout(() => {
+                setInAppToast(null);
+              }, 6000);
+            }
+
+            if (!pushEnabled) return;
+            if (typeof window === "undefined" || !("Notification" in window)) return;
+            if (Notification.permission !== "granted") return;
+
+            try {
+              if (!playedSound) playNotificationSound();
+
+              const notifTitle = `Bengal Admin • ${actionTitle} (${projTitle})`;
+              const notifBody = `${actionDetail}\nProject: ${projTitle}`;
+
+              const notif = new Notification(notifTitle, {
+                body: notifBody,
+                icon: "/favicon.webp",
+                badge: "/favicon.webp",
+                tag: `global-app-ctrl-${eventType}-${controllerId}-${Date.now()}`,
+                requireInteraction: false,
+              });
+
+              notif.onclick = () => {
+                window.focus();
+                window.location.href = targetRoute;
+                notif.close();
+              };
+            } catch (err) {
+              console.error("Error triggering push notification for controller event:", err);
             }
           };
 
           // Listen to controllers of this project
           const controllerCollRef = collection(db, "users", uName, "projects", projId, "controller");
+          let isInitialCtrl = true;
+          const prevControllersMap = new Map<string, any>();
+
           const unsubCtrl = onSnapshot(controllerCollRef, (colSnap: any) => {
+            if (isInitialCtrl) {
+              isInitialCtrl = false;
+              colSnap.forEach((docSnap: any) => {
+                prevControllersMap.set(docSnap.id, docSnap.data());
+              });
+            } else {
+              colSnap.docChanges().forEach((change: any) => {
+                const ctrlId = change.doc.id;
+                const ctrlData = change.doc.data();
+                if (change.type === "added") {
+                  prevControllersMap.set(ctrlId, ctrlData);
+                  notifyControllerEvent("added", ctrlData, ctrlId, projData.projectName, projId);
+                } else if (change.type === "removed") {
+                  prevControllersMap.delete(ctrlId);
+                  notifyControllerEvent("deleted", ctrlData, ctrlId, projData.projectName, projId);
+                }
+              });
+            }
+
             colSnap.forEach((docSnap: any) => {
               const data = docSnap.data();
               const cName = data.name || docSnap.id || "Users";
               const cPath = data.path || "";
               const cRouteId = docSnap.id || cPath || "users";
+              const lowerName = cName.toLowerCase();
+              const lowerPath = cPath.toLowerCase();
+              const lowerRoute = cRouteId.toLowerCase();
+
+              const isBannerController =
+                lowerRoute.includes("banner") ||
+                lowerPath.includes("banner") ||
+                lowerName.includes("banner") ||
+                lowerRoute.includes("slider") ||
+                lowerPath.includes("slider") ||
+                lowerName.includes("slider") ||
+                lowerRoute.includes("gallery") ||
+                lowerPath.includes("gallery") ||
+                lowerName.includes("gallery") ||
+                lowerRoute.includes("slide") ||
+                lowerPath.includes("slide") ||
+                lowerName.includes("slide");
+
+              const isOrderController =
+                !isBannerController &&
+                (lowerRoute.includes("order") ||
+                 lowerPath.includes("order") ||
+                 lowerName.includes("order"));
+
+              const isProductController =
+                !isBannerController &&
+                !isOrderController &&
+                (lowerRoute.includes("product") ||
+                 lowerPath.includes("product") ||
+                 lowerName.includes("product"));
 
               if (cPath) {
                 // 1. Live userDb
@@ -457,11 +690,27 @@ function GlobalAppNotifier() {
                     () => {},
                     () => {},
                     {
-                      onUserAdded: (newUser) => {
-                        handleNewUser(newUser, cName, cRouteId, projData.projectName, projId);
+                      onUserAdded: (item) => {
+                        if (isBannerController) {
+                          notifyBannerEvent("added", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        } else if (isOrderController) {
+                          notifyOrderEvent("added", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        } else if (isProductController) {
+                          notifyProductEvent("added", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        } else {
+                          notifyUserEvent("added", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        }
                       },
-                      onUserDeleted: (deletedUser) => {
-                        handleDeletedUser(deletedUser, cName, cRouteId, projData.projectName, projId);
+                      onUserDeleted: (item) => {
+                        if (isBannerController) {
+                          notifyBannerEvent("deleted", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        } else if (isOrderController) {
+                          notifyOrderEvent("deleted", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        } else if (isProductController) {
+                          notifyProductEvent("deleted", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        } else {
+                          notifyUserEvent("deleted", item, item.id, cName, cRouteId, projData.projectName, projId);
+                        }
                       },
                     },
                     uDb
@@ -472,25 +721,55 @@ function GlobalAppNotifier() {
                 // 2. Central Admin DB docs
                 const adminDocsRef = collection(db, "users", uName, "projects", projId, "db_collections", cPath, "docs");
                 let isInitialAdmin = true;
+                const prevDocsMap = new Map<string, any>();
+
                 const unsubAdmin = onSnapshot(adminDocsRef, (snap: any) => {
                   if (isInitialAdmin) {
                     isInitialAdmin = false;
+                    snap.forEach((docSnap: any) => {
+                      prevDocsMap.set(docSnap.id, docSnap.data());
+                    });
                   } else {
                     snap.docChanges().forEach((change: any) => {
-                      if (change.type === "added") {
-                        const newUser = { id: change.doc.id, ...change.doc.data() };
-                        handleNewUser(newUser, cName, cRouteId, projData.projectName, projId);
-                      } else if (change.type === "removed") {
-                        const deletedUser = { id: change.doc.id, ...change.doc.data() };
-                        handleDeletedUser(deletedUser, cName, cRouteId, projData.projectName, projId);
-                      } else if (change.type === "modified") {
-                        const updatedData = change.doc.data();
-                        if (updatedData.status === "banned" || updatedData.banned === true || updatedData.isBanned === true) {
-                          handleBannedUser(updatedData, change.doc.id, cName, cRouteId, projData.projectName, projId);
-                        } else if (updatedData.status === "suspended" || updatedData.suspended === true || updatedData.isSuspended === true) {
-                          handleSuspendedUser(updatedData, change.doc.id, cName, cRouteId, projData.projectName, projId);
+                      const docId = change.doc.id;
+                      const updatedData = change.doc.data();
+                      const oldData = prevDocsMap.get(docId);
+
+                      if (change.type === "removed") {
+                        prevDocsMap.delete(docId);
+                        const removedObj = { id: docId, ...updatedData };
+                        if (isBannerController) {
+                          notifyBannerEvent("deleted", removedObj, docId, cName, cRouteId, projData.projectName, projId);
+                        } else if (isOrderController) {
+                          notifyOrderEvent("deleted", removedObj, docId, cName, cRouteId, projData.projectName, projId);
+                        } else if (isProductController) {
+                          notifyProductEvent("deleted", removedObj, docId, cName, cRouteId, projData.projectName, projId);
                         } else {
-                          handleProfileUpdatedUser(updatedData, change.doc.id, cName, cRouteId, projData.projectName, projId);
+                          notifyUserEvent("deleted", removedObj, docId, cName, cRouteId, projData.projectName, projId);
+                        }
+                      } else if (change.type === "added") {
+                        prevDocsMap.set(docId, updatedData);
+                        const addedObj = { id: docId, ...updatedData };
+                        if (isBannerController) {
+                          notifyBannerEvent("added", addedObj, docId, cName, cRouteId, projData.projectName, projId);
+                        } else if (isOrderController) {
+                          notifyOrderEvent("added", addedObj, docId, cName, cRouteId, projData.projectName, projId);
+                        } else if (isProductController) {
+                          notifyProductEvent("added", addedObj, docId, cName, cRouteId, projData.projectName, projId);
+                        } else {
+                          notifyUserEvent("added", addedObj, docId, cName, cRouteId, projData.projectName, projId);
+                        }
+                      } else if (change.type === "modified") {
+                        prevDocsMap.set(docId, updatedData);
+                        const changedLabels = getChangedFieldLabels(oldData, updatedData);
+                        if (isBannerController) {
+                          notifyBannerEvent("modified", updatedData, docId, cName, cRouteId, projData.projectName, projId, changedLabels);
+                        } else if (isOrderController) {
+                          notifyOrderEvent("modified", updatedData, docId, cName, cRouteId, projData.projectName, projId, changedLabels);
+                        } else if (isProductController) {
+                          notifyProductEvent("modified", updatedData, docId, cName, cRouteId, projData.projectName, projId, changedLabels);
+                        } else {
+                          notifyUserEvent("modified", updatedData, docId, cName, cRouteId, projData.projectName, projId, changedLabels);
                         }
                       }
                     });
